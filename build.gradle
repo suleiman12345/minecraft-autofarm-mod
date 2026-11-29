@@ -1,0 +1,114 @@
+plugins {
+    id "net.fabricmc.fabric-loom" version "${loom_version}"
+}
+
+version = project.mod_version
+group = project.maven_group
+
+base {
+    archivesName = "farmbot"
+}
+
+loom {
+    splitEnvironmentSourceSets()
+
+    mods {
+        farmbot {
+            sourceSet sourceSets.main
+            sourceSet sourceSets.client
+        }
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${project.minecraft_version}"
+    implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+    implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+}
+
+processResources {
+    inputs.property "version", project.version
+    inputs.property "minecraft_version", project.minecraft_version
+
+    filesMatching("fabric.mod.json") {
+        expand(
+                "version": project.version,
+                "minecraft_version": project.minecraft_version
+        )
+    }
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_25
+    targetCompatibility = JavaVersion.VERSION_25
+    withSourcesJar()
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = 25
+}
+
+def modrinthModsDirectory = file(
+        "${System.getProperty('user.home')}/Library/Application Support/ModrinthApp/profiles/SkyBlock Enhanced (Hypixel)/mods"
+)
+def modrinthApp = file("/Applications/Modrinth App.app")
+def modrinthInstanceId = "local:74178877-ebfc-45f7-acbe-fd1b41a50b8c"
+
+tasks.register("buildAndLaunch") {
+    group = "build"
+    description = "Build FarmBot, install it in the SkyBlock Enhanced profile, and launch Minecraft."
+    dependsOn tasks.named("build")
+
+    doLast {
+        if (!System.getProperty("os.name").toLowerCase(Locale.ROOT).contains("mac")) {
+            throw new GradleException("buildAndLaunch is configured for macOS.")
+        }
+        if (!modrinthModsDirectory.isDirectory()) {
+            throw new GradleException("Modrinth mods directory not found: ${modrinthModsDirectory}")
+        }
+        if (!modrinthApp.isDirectory()) {
+            throw new GradleException("Modrinth App not found: ${modrinthApp}")
+        }
+
+        File builtJar = tasks.named("jar").get().archiveFile.get().asFile
+        if (!builtJar.isFile()) {
+            throw new GradleException("Built mod JAR not found: ${builtJar}")
+        }
+
+        File destination = new File(modrinthModsDirectory, builtJar.name)
+        java.nio.file.Files.copy(
+                builtJar.toPath(),
+                destination.toPath(),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING
+        )
+
+        File[] previousFarmBotJars = modrinthModsDirectory.listFiles({ File candidate ->
+            candidate.isFile()
+                    && candidate.name.toLowerCase(Locale.ROOT).startsWith("farmbot")
+                    && candidate.name.toLowerCase(Locale.ROOT).endsWith(".jar")
+                    && candidate.canonicalFile != destination.canonicalFile
+        } as java.io.FileFilter)
+        if (previousFarmBotJars == null) {
+            throw new GradleException("Could not list mods in ${modrinthModsDirectory}")
+        }
+        previousFarmBotJars.each { File oldJar ->
+            if (!oldJar.delete()) {
+                throw new GradleException("Could not remove previous FarmBot JAR: ${oldJar}")
+            }
+        }
+
+        logger.lifecycle("Installed ${builtJar.name} in ${modrinthModsDirectory}")
+        Process launchProcess = new ProcessBuilder(
+                "open",
+                "modrinth://launch/instance/${modrinthInstanceId}"
+        ).inheritIO().start()
+        int launchExitCode = launchProcess.waitFor()
+        if (launchExitCode != 0) {
+            throw new GradleException("Modrinth App launch request failed with exit code ${launchExitCode}")
+        }
+    }
+}
