@@ -6,16 +6,46 @@ import net.minecraft.client.Options;
 import net.minecraft.client.player.LocalPlayer;
 
 public final class FarmController {
-    private static final float YAW = 180.0f;
-    private static final float PITCH = -58.5f;
+    public enum CropType {
+        MELON, PUMPKIN
+    }
 
-    private static final int TARGET_Z = -4;            // блочная Z-координата, на которой запускается выход
-    private static final int STUCK_TICKS = 20;        // сколько тиков без движения считать "упёрся" (20 = 1 сек)
+    private float yaw;
+    private int z;
+    private CropType currentCrop = CropType.PUMPKIN;
+
+    private static final float PUMPKIN_YAW = 180.0f;
+    private static final float MELON_YAW = 0.0f;
+    private final float PITCH = -58.5f;
+
+    private static final int PUMPKIN_Z = -44;            // блочная Z-координата, на которой запускается выход
+    private static final int MELON_Z = 47;            // блочная Z-координата, на которой запускается выход
+    private static final int STUCK_TICKS = 5;        // сколько тиков без движения считать "упёрся" (20 = 1 сек)
     private static final double MOVE_EPSILON = 0.01;  // минимальный сдвиг за тик, который считается движением
+
+    public float getYaw() {
+        switch (currentCrop) {
+            case MELON -> yaw = MELON_YAW;
+            case PUMPKIN -> yaw = PUMPKIN_YAW;
+        }
+        return yaw;
+    }
+    
+    public float getZ() {
+        switch (currentCrop) {
+            case MELON -> z = MELON_Z;
+            case PUMPKIN -> z = PUMPKIN_Z;
+        }
+        return z;
+    }
+
+    public void setCrop(CropType crop) {
+        this.currentCrop = crop;
+    }
 
     private enum Phase {
         FARM,        // W + ЛКМ + страф влево/вправо
-        EXIT_RIGHT,  // без W и ЛКМ, идём вправо до упора
+        EXIT_SIDE,  // без W и ЛКМ, идём вплаво или влево до упора
         EXIT_BACK    // идём назад (S) до упора
     }
 
@@ -34,7 +64,7 @@ public final class FarmController {
 
         LocalPlayer player = client.player;
         if (player != null) {
-            player.setYRot(YAW);
+            player.setYRot(getYaw());
             player.setXRot(PITCH);
             resetStuck(player);
         }
@@ -61,7 +91,7 @@ public final class FarmController {
         }
 
         // Взгляд держим фиксированным.
-        player.setYRot(YAW);
+        player.setYRot(getYaw());
         player.setXRot(PITCH);
 
         updateStuck(player);
@@ -78,19 +108,23 @@ public final class FarmController {
     private void onStuck(LocalPlayer player, Options keys) {
         switch (phase) {
             case FARM -> {
-                if (player.getBlockZ() >= TARGET_Z-2 && player.getBlockZ() <= TARGET_Z+2) {
+                if (player.getBlockZ() >= getZ()-2 && player.getBlockZ() <= getZ()+2) {
                     // Дошли до края по Z: заканчиваем ряд.
-                    phase = Phase.EXIT_RIGHT;
+                    phase = Phase.EXIT_SIDE;
                 } else {
                     // Упёрлись в стену: меняем направление A <-> D.
                     right = !right;
                 }
             }
-            case EXIT_RIGHT -> phase = Phase.EXIT_BACK;
+            case EXIT_SIDE -> phase = Phase.EXIT_BACK;
             case EXIT_BACK -> {
                 // Идём влево, один раз прыгаем, снова W + ЛКМ.
                 phase = Phase.FARM;
-                right = false;
+                if (currentCrop == CropType.PUMPKIN) {
+                    right = false;
+                } else {
+                    right = true;
+                };
                 keys.keyJump.setDown(true);
                 jumpPressed = true;
             }
@@ -101,10 +135,15 @@ public final class FarmController {
     private void applyKeys(Options keys) {
         boolean farm = phase == Phase.FARM;
 
+        if (currentCrop == CropType.PUMPKIN) {
+            keys.keyLeft.setDown(farm && !right);
+            keys.keyRight.setDown(phase == Phase.EXIT_SIDE || (farm && right));
+        } else {
+            keys.keyRight.setDown(farm && right);
+            keys.keyLeft.setDown(phase == Phase.EXIT_SIDE || (farm && !right));
+        }
         keys.keyUp.setDown(farm);
         keys.keyAttack.setDown(farm);
-        keys.keyLeft.setDown(farm && !right);
-        keys.keyRight.setDown(phase == Phase.EXIT_RIGHT || (farm && right));
         keys.keyDown.setDown(phase == Phase.EXIT_BACK);
     }
 
